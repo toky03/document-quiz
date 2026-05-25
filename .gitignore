@@ -2,6 +2,7 @@
 build/
 frontend/dist/
 frontend/node_modules/
+*.db
 frontend/.vscode/
 backend/quiz_data.db
 backend/vector_db/
