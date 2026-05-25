@@ -86,7 +86,7 @@ export class UploadComponent {
 
   upload(): void {
     if (this.files().length === 0) {
-      this.error.set('Bitte mindestens eine PDF-Datei auswählen.');
+      this.error.set('Bitte mindestens eine PDF- oder Textdatei auswählen.');
       return;
     }
     this.uploadTrigger$.next({ files: this.files(), model: this.model, apiKey: this.apiKey });

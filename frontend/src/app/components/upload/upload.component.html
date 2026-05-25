@@ -14,8 +14,8 @@
       <input matInput [(ngModel)]="apiKey" type="password" placeholder="sk-..." />
     </mat-form-field>
 
-    <p class="file-label">PDF-Dateien</p>
-    <input #fileInput class="hidden-file-input" type="file" accept="application/pdf" (change)="onFilesSelected($event)" multiple />
+    <p class="file-label">PDF- und Textdateien (.txt, .md, .csv, .json, .xml, .html, .yaml)</p>
+    <input #fileInput class="hidden-file-input" type="file" accept="application/pdf,.txt,.md,.markdown,.csv,.json,.xml,.html,.htm,.log,.yaml,.yml,text/plain,text/markdown,text/csv,application/json,application/xml,application/yaml,text/html" (change)="onFilesSelected($event)" multiple />
     <button mat-stroked-button type="button" color="primary" class="select-files-btn" (click)="fileInput.click()">
       <mat-icon>upload_file</mat-icon>
       Dateien auswählen

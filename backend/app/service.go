@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tmc/langchaingo/documentloaders"
 )
@@ -90,10 +92,15 @@ func (s *QuizService) UploadDocuments(
 	}
 
 	for _, file := range cmd.Files {
-		text, err := extractPDFText(file.Content)
+		text, sourceType, err := extractDocumentText(file.Name, file.Content)
 		if err != nil {
 			result.FailedFiles++
-			addIssue(file.Name, "extract_pdf_text", "PDF-Text konnte nicht extrahiert werden", err)
+			addIssue(
+				file.Name,
+				"extract_document_text",
+				"Dateiinhalt konnte nicht verarbeitet werden",
+				err,
+			)
 			continue
 		}
 
@@ -130,7 +137,7 @@ func (s *QuizService) UploadDocuments(
 		}
 
 		chapterName := strings.TrimSuffix(file.Name, filepath.Ext(file.Name))
-		chapterID, err := s.relationalStore.UpsertChapter(chapterName, file.Name, "pdf")
+		chapterID, err := s.relationalStore.UpsertChapter(chapterName, file.Name, sourceType)
 		if err != nil {
 			result.FailedFiles++
 			addIssue(file.Name, "upsert_chapter", "Kapitel konnte nicht gespeichert werden", err)
@@ -264,6 +271,86 @@ func extractPDFText(fileContent []byte) (string, error) {
 	}
 
 	return out, nil
+}
+
+func extractDocumentText(fileName string, fileContent []byte) (string, string, error) {
+	ext := strings.ToLower(strings.TrimSpace(filepath.Ext(fileName)))
+	if ext == ".pdf" {
+		text, err := extractPDFText(fileContent)
+		if err != nil {
+			return "", "", err
+		}
+		return text, "pdf", nil
+	}
+
+	mimeType := http.DetectContentType(fileContent)
+	if strings.HasPrefix(mimeType, "application/pdf") {
+		text, err := extractPDFText(fileContent)
+		if err != nil {
+			return "", "", err
+		}
+		return text, "pdf", nil
+	}
+
+	if isSupportedTextExtension(ext) || isSupportedTextMIME(mimeType) {
+		text, err := extractUTF8Text(fileContent)
+		if err != nil {
+			return "", "", err
+		}
+		return text, "text", nil
+	}
+
+	return "", "", fmt.Errorf("nicht unterstützter dateityp: %s", fileName)
+}
+
+func isSupportedTextExtension(ext string) bool {
+	switch ext {
+	case ".txt",
+		".md",
+		".markdown",
+		".csv",
+		".json",
+		".xml",
+		".html",
+		".htm",
+		".log",
+		".yaml",
+		".yml":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSupportedTextMIME(mimeType string) bool {
+	if strings.HasPrefix(mimeType, "text/") {
+		return true
+	}
+
+	baseType := strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0])
+	switch baseType {
+	case "application/json", "application/xml", "application/yaml", "application/x-yaml":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractUTF8Text(fileContent []byte) (string, error) {
+	if len(fileContent) == 0 {
+		return "", fmt.Errorf("datei ist leer")
+	}
+
+	if !utf8.Valid(fileContent) {
+		return "", fmt.Errorf("textdatei ist nicht in UTF-8 kodiert")
+	}
+
+	text := strings.TrimSpace(string(fileContent))
+	if text == "" {
+		return "", fmt.Errorf("kein extrahierbarer Text in der Datei gefunden")
+	}
+
+	return text, nil
 }
 
 func chunkText(text string, chunkSize, overlap int) []string {
