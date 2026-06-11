@@ -53,13 +53,20 @@ func main() {
 
 	relationalStore := sqliteRelationalStoreAdapter{}
 	vectorStore := chromaVectorStoreAdapter{}
+	documentStore := filesystemDocumentStoreAdapter{}
 	llm := app.NewOpenAILLM(MaxCharsPerChapter, QuizOptionCount)
-	service := app.NewQuizService(relationalStore, vectorStore, llm, app.ServiceConfig{
-		ChunkSize:       ChunkSize,
-		ChunkOverlap:    ChunkOverlap,
-		MaxCharsPerText: MaxCharsPerChapter,
-		QuizOptionCount: QuizOptionCount,
-	})
+	service := app.NewQuizService(
+		relationalStore,
+		vectorStore,
+		documentStore,
+		llm,
+		app.ServiceConfig{
+			ChunkSize:       ChunkSize,
+			ChunkOverlap:    ChunkOverlap,
+			MaxCharsPerText: MaxCharsPerChapter,
+			QuizOptionCount: QuizOptionCount,
+		},
+	)
 	api.NewHandler(service).RegisterRoutes(mux)
 
 	// Start server

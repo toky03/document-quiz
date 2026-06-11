@@ -1,4 +1,4 @@
-import { Component, computed, signal, inject } from '@angular/core';
+import { Component, computed, signal, inject, ViewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
@@ -13,6 +13,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatDialog } from '@angular/material/dialog';
 import { QuizService, Chapter } from '../../services/quiz.service';
 import { ConfirmDialogComponent } from '../confirm-dialog/confirm-dialog.component';
+import { PdfEndpointsComponent } from '../pdf-endpoints/pdf-endpoints.component';
 
 interface UploadParams { files: File[]; model: string; apiKey: string; }
 
@@ -28,6 +29,7 @@ interface UploadParams { files: File[]; model: string; apiKey: string; }
     MatIconModule,
     MatListModule,
     MatProgressSpinnerModule,
+    PdfEndpointsComponent,
   ],
   templateUrl: './upload.component.html',
   styleUrl: './upload.component.scss'
@@ -48,6 +50,9 @@ export class UploadComponent {
   private readonly refreshTrigger$ = new Subject<void>();
   private readonly uploadTrigger$ = new Subject<UploadParams>();
   private readonly apiKeyRefreshTrigger$ = new Subject<void>();
+
+  @ViewChild(PdfEndpointsComponent)
+  private pdfEndpoints?: PdfEndpointsComponent;
 
   readonly hasSavedApiKey = toSignal(
     this.apiKeyRefreshTrigger$.pipe(
@@ -85,6 +90,7 @@ export class UploadComponent {
             this.isLoading.set(false);
             this.files.set([]);
             this.refreshTrigger$.next();
+            this.pdfEndpoints?.reload();
           }),
           catchError((err: Error) => {
             this.isLoading.set(false);

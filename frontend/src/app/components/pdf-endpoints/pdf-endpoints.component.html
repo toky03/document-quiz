@@ -1,0 +1,149 @@
+<mat-card class="endpoint-card">
+  <mat-card-header>
+    <mat-card-title>PDF-Endpunkte und RAG-Ingest</mat-card-title>
+  </mat-card-header>
+
+  <mat-card-content>
+    <p class="muted">Hier kannst du PDFs direkt in den Vector Store laden, gespeicherte PDFs abrufen und die LLM-Zusammenfassung mit RAG starten.</p>
+
+    <mat-form-field appearance="outline" class="full-width">
+      <mat-label>OpenAI API Key</mat-label>
+      <input matInput [(ngModel)]="apiKey" type="password" placeholder="sk-..." />
+    </mat-form-field>
+
+    <p class="file-label">PDFs direkt in den RAG-Vector-Store laden</p>
+    <input #ingestInput class="hidden-file-input" type="file" accept="application/pdf" (change)="onFilesSelected($event)" multiple />
+
+    <div class="toolbar">
+      <button mat-stroked-button color="primary" type="button" (click)="ingestInput.click()">
+        <mat-icon>upload_file</mat-icon>
+        PDFs auswählen
+      </button>
+      <span class="count">{{ selectedFiles().length }} Datei(en) gewählt</span>
+      <button mat-flat-button color="primary" type="button" (click)="ingestSelectedFiles()" [disabled]="ingestLoading()">
+        @if (ingestLoading()) {
+          <mat-spinner diameter="18" mode="indeterminate"></mat-spinner>
+        } @else {
+          <mat-icon>database</mat-icon>
+        }
+        {{ ingestLoading() ? 'Lade hoch…' : 'In RAG-Vector-Store laden' }}
+      </button>
+    </div>
+
+    @if (selectedFiles().length > 0) {
+      <p class="hint">Die ausgewählten PDFs werden gespeichert und direkt als Chunks in Chroma indexiert. Es wird kein Quiz erzeugt.</p>
+    }
+
+    <div class="toolbar">
+      <button mat-stroked-button color="primary" type="button" (click)="reload()">
+        <mat-icon>refresh</mat-icon>
+        PDFs neu laden
+      </button>
+      <span class="count">{{ pdfCount() }} gespeichert</span>
+      <span class="count">{{ selectedCount() }} ausgewählt</span>
+    </div>
+
+    <mat-divider></mat-divider>
+
+    <mat-form-field appearance="outline" class="full-width">
+      <mat-label>Model</mat-label>
+      <input matInput [(ngModel)]="model" placeholder="z. B. gpt-4.1-mini" />
+    </mat-form-field>
+
+    @if (pdfs().length === 0) {
+      <p class="empty-state">Noch keine PDFs gespeichert. Du kannst sie direkt in den RAG-Vector-Store laden oder später hier abrufen und zusammenfassen.</p>
+    } @else {
+      <div class="selection-actions">
+        <button mat-button type="button" (click)="selectAll()">Alle auswählen</button>
+        <button mat-button type="button" (click)="clearSelection()">Auswahl löschen</button>
+      </div>
+
+      <mat-list class="pdf-list">
+        @for (pdf of pdfs(); track pdf.name) {
+          <mat-list-item>
+            <mat-checkbox
+              [checked]="isSelected(pdf.name)"
+              (change)="togglePdfSelection(pdf.name, $event.checked)"
+            >
+              <span matListItemTitle>{{ pdf.name }}</span>
+              <span matListItemLine>{{ pdf.size }} Bytes · {{ pdf.updated_at }}</span>
+            </mat-checkbox>
+          </mat-list-item>
+        }
+      </mat-list>
+
+      <button mat-flat-button color="primary" class="summary-btn" type="button" (click)="summarize()" [disabled]="isLoading()">
+        @if (isLoading()) {
+          <mat-spinner diameter="18" mode="indeterminate"></mat-spinner>
+        } @else {
+          <mat-icon>summarize</mat-icon>
+        }
+        {{ isLoading() ? 'Zusammenfassung läuft…' : 'Auswahl zusammenfassen' }}
+      </button>
+
+      <p class="hint">Wenn keine PDF ausgewählt ist, werden alle gespeicherten PDFs zusammengefasst.</p>
+    }
+  </mat-card-content>
+
+  @if (error()) {
+    <mat-card-content>
+      <p class="error-text">{{ error() }}</p>
+    </mat-card-content>
+  }
+
+  @if (ingestResult()) {
+    <mat-card-content>
+      <div class="summary-metrics">
+        <span>Ingestiert: {{ ingestResult()?.successful_files }}</span>
+        <span>Fehler: {{ ingestResult()?.error_count }}</span>
+        <span>Chunks: {{ ingestResult()?.total_chunks }}</span>
+      </div>
+
+      @if ((ingestResult()?.issues?.length ?? 0) > 0) {
+        <section class="issues-section">
+          <h3>Ingest-Hinweise</h3>
+          <ul>
+            @for (issue of ingestResult()?.issues ?? []; track issue.file + issue.stage) {
+              <li><strong>{{ issue.file }}</strong> · {{ issue.stage }} · {{ issue.message }}</li>
+            }
+          </ul>
+        </section>
+      }
+    </mat-card-content>
+  }
+</mat-card>
+
+@if (summaryResult()) {
+  <mat-card class="result-card">
+    <mat-card-header>
+      <mat-card-title>Zusammenfassungsergebnis</mat-card-title>
+    </mat-card-header>
+
+    <mat-card-content>
+      <div class="summary-metrics">
+        <span>Angefordert: {{ summaryResult()?.requested_count }}</span>
+        <span>Verarbeitet: {{ summaryResult()?.processed_count }}</span>
+        <span>Fehler: {{ summaryResult()?.issues?.length ?? 0 }}</span>
+      </div>
+
+      @for (item of summaryResult()?.summaries ?? []; track item.name) {
+        <section class="summary-item">
+          <h3>{{ item.name }}</h3>
+          <pre>{{ item.summary }}</pre>
+        </section>
+      }
+
+      @if ((summaryResult()?.issues?.length ?? 0) > 0) {
+        <mat-divider></mat-divider>
+        <section class="issues-section">
+          <h3>Hinweise</h3>
+          <ul>
+            @for (issue of summaryResult()?.issues ?? []; track issue.file + issue.stage) {
+              <li><strong>{{ issue.file }}</strong> · {{ issue.stage }} · {{ issue.message }}</li>
+            }
+          </ul>
+        </section>
+      }
+    </mat-card-content>
+  </mat-card>
+}

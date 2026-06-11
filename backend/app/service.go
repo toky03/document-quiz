@@ -27,6 +27,7 @@ type ServiceConfig struct {
 type QuizService struct {
 	relationalStore RelationalStorePort
 	vectorStore     VectorDBPort
+	documentStore   DocumentStorePort
 	llm             LLMPort
 	chunkSize       int
 	chunkOverlap    int
@@ -35,12 +36,14 @@ type QuizService struct {
 func NewQuizService(
 	relationalStore RelationalStorePort,
 	vectorStore VectorDBPort,
+	documentStore DocumentStorePort,
 	llm LLMPort,
 	cfg ServiceConfig,
 ) *QuizService {
 	return &QuizService{
 		relationalStore: relationalStore,
 		vectorStore:     vectorStore,
+		documentStore:   documentStore,
 		llm:             llm,
 		chunkSize:       cfg.ChunkSize,
 		chunkOverlap:    cfg.ChunkOverlap,
@@ -102,6 +105,14 @@ func (s *QuizService) UploadDocuments(
 				err,
 			)
 			continue
+		}
+
+		if sourceType == "pdf" {
+			if err := s.documentStore.SavePDF(ctx, file.Name, file.Content); err != nil {
+				result.FailedFiles++
+				addIssue(file.Name, "save_pdf", "PDF konnte nicht gespeichert werden", err)
+				continue
+			}
 		}
 
 		chunks := chunkText(text, s.chunkSize, s.chunkOverlap)
@@ -177,6 +188,116 @@ func (s *QuizService) UploadDocuments(
 	return result, nil
 }
 
+func (s *QuizService) IngestDocuments(
+	ctx context.Context,
+	cmd IngestCommand,
+) (IngestResult, error) {
+	if len(cmd.Files) == 0 {
+		return IngestResult{}, fmt.Errorf("keine dateien hochgeladen")
+	}
+
+	apiKey := strings.TrimSpace(cmd.APIKey)
+	if apiKey == "" {
+		storedKey, err := s.relationalStore.GetSetting("openai_api_key")
+		if err != nil {
+			return IngestResult{}, fmt.Errorf("api key konnte nicht geladen werden: %w", err)
+		}
+		apiKey = strings.TrimSpace(storedKey)
+	}
+	if apiKey == "" {
+		return IngestResult{}, fmt.Errorf("kein openai api key hinterlegt")
+	}
+
+	result := IngestResult{
+		ProcessedFiles: len(cmd.Files),
+		Issues:         make([]UploadIssue, 0),
+	}
+
+	addIssue := func(fileName, stage, message string, err error) {
+		if err != nil {
+			log.Printf(
+				"RAG-Ingest fehlgeschlagen (datei=%q, schritt=%s): %v",
+				fileName,
+				stage,
+				err,
+			)
+		}
+		result.Issues = append(
+			result.Issues,
+			UploadIssue{File: fileName, Stage: stage, Message: message},
+		)
+	}
+
+	for _, file := range cmd.Files {
+		text, sourceType, err := extractDocumentText(file.Name, file.Content)
+		if err != nil {
+			result.FailedFiles++
+			addIssue(
+				file.Name,
+				"extract_document_text",
+				"Dateiinhalt konnte nicht verarbeitet werden",
+				err,
+			)
+			continue
+		}
+
+		if sourceType != "pdf" {
+			result.FailedFiles++
+			addIssue(
+				file.Name,
+				"unsupported_source_type",
+				"Nur PDFs können direkt in den RAG-Vector-Store geladen werden",
+				nil,
+			)
+			continue
+		}
+
+		if err := s.documentStore.SavePDF(ctx, file.Name, file.Content); err != nil {
+			result.FailedFiles++
+			addIssue(file.Name, "save_pdf", "PDF konnte nicht gespeichert werden", err)
+			continue
+		}
+
+		chunks := chunkText(text, s.chunkSize, s.chunkOverlap)
+		if len(chunks) == 0 {
+			result.FailedFiles++
+			addIssue(file.Name, "chunk_text", "Es konnten keine Textabschnitte erzeugt werden", nil)
+			continue
+		}
+
+		vectorChunks := make([]VectorChunk, 0, len(chunks))
+		for chunkIndex, chunkText := range chunks {
+			prefix := chunkText
+			if len(prefix) > 80 {
+				prefix = prefix[:80]
+			}
+			vectorChunks = append(vectorChunks, VectorChunk{
+				ID:         hashDocID(file.Name, chunkIndex, prefix),
+				SourceName: file.Name,
+				ChunkIndex: chunkIndex,
+				ChunkText:  chunkText,
+			})
+		}
+
+		if err := s.vectorStore.ReplaceChunks(ctx, file.Name, vectorChunks, apiKey); err != nil {
+			result.FailedFiles++
+			addIssue(
+				file.Name,
+				"create_embeddings",
+				"Embeddings konnten nicht gespeichert werden",
+				err,
+			)
+			continue
+		}
+
+		result.SuccessfulFiles++
+		result.TotalChunks += len(chunks)
+	}
+
+	result.ErrorCount = len(result.Issues)
+	return result, nil
+}
+
 func (s *QuizService) SaveAPIKey(_ context.Context, apiKey string) error {
 	trimmed := strings.TrimSpace(apiKey)
 	if trimmed == "" {
@@ -197,6 +318,10 @@ func (s *QuizService) ListChapters(_ context.Context) ([]Chapter, error) {
 	return s.relationalStore.ListQuizChapters()
 }
 
+func (s *QuizService) ListPDFs(ctx context.Context) ([]StoredPDF, error) {
+	return s.documentStore.ListPDFs(ctx)
+}
+
 func (s *QuizService) GetChapterQuestions(
 	_ context.Context,
 	chapterID int,
@@ -206,6 +331,173 @@ func (s *QuizService) GetChapterQuestions(
 
 func (s *QuizService) ClearAPIKey(_ context.Context) error {
 	return s.relationalStore.DeleteSetting("openai_api_key")
+}
+
+func (s *QuizService) SummarizePDFs(
+	ctx context.Context,
+	cmd SummarizePDFCommand,
+) (PDFSummaryResult, error) {
+	apiKey := strings.TrimSpace(cmd.APIKey)
+	if apiKey == "" {
+		storedKey, err := s.relationalStore.GetSetting("openai_api_key")
+		if err != nil {
+			return PDFSummaryResult{}, fmt.Errorf("api key konnte nicht geladen werden: %w", err)
+		}
+		apiKey = strings.TrimSpace(storedKey)
+	}
+	if apiKey == "" {
+		return PDFSummaryResult{}, fmt.Errorf("kein openai api key hinterlegt")
+	}
+
+	availablePDFs, err := s.documentStore.ListPDFs(ctx)
+	if err != nil {
+		return PDFSummaryResult{}, err
+	}
+
+	selectedNames := map[string]struct{}{}
+	for _, name := range cmd.FileNames {
+		trimmed := strings.TrimSpace(name)
+		if trimmed != "" {
+			selectedNames[trimmed] = struct{}{}
+		}
+	}
+
+	selectedCount := 0
+	for _, pdf := range availablePDFs {
+		if len(selectedNames) > 0 {
+			if _, ok := selectedNames[pdf.Name]; !ok {
+				continue
+			}
+		}
+		selectedCount++
+	}
+	if len(selectedNames) > 0 && selectedCount == 0 {
+		return PDFSummaryResult{}, fmt.Errorf("keine passenden pdfs gefunden")
+	}
+
+	result := PDFSummaryResult{
+		RequestedCount: selectedCount,
+		Summaries:      make([]PDFSummary, 0),
+		Issues:         make([]UploadIssue, 0),
+	}
+
+	addIssue := func(fileName, stage, message string, err error) {
+		if err != nil {
+			log.Printf(
+				"PDF-Zusammenfassung fehlgeschlagen (datei=%q, schritt=%s): %v",
+				fileName,
+				stage,
+				err,
+			)
+		}
+		result.Issues = append(result.Issues, UploadIssue{
+			File:    fileName,
+			Stage:   stage,
+			Message: message,
+		})
+	}
+
+	for _, pdf := range availablePDFs {
+		if len(selectedNames) > 0 {
+			if _, ok := selectedNames[pdf.Name]; !ok {
+				continue
+			}
+		}
+
+		relevantChunks, err := s.vectorStore.SearchChunks(
+			ctx,
+			pdf.Name,
+			buildSummaryQueries(pdf.Name),
+			apiKey,
+			3,
+		)
+		if err != nil {
+			addIssue(
+				pdf.Name,
+				"vector_search",
+				"Relevante PDF-Stellen konnten nicht geladen werden",
+				err,
+			)
+			continue
+		}
+
+		if len(relevantChunks) == 0 {
+			addIssue(
+				pdf.Name,
+				"vector_search",
+				"Keine relevanten Stellen im Vector Store gefunden",
+				nil,
+			)
+			continue
+		}
+
+		contextText := buildRAGContext(relevantChunks, 8, 1200)
+		summary, err := s.llm.SummarizeDocument(ctx, cmd.Model, apiKey, pdf.Name, contextText)
+		if err != nil {
+			addIssue(pdf.Name, "llm_summary", "Zusammenfassung konnte nicht erzeugt werden", err)
+			continue
+		}
+
+		result.Summaries = append(result.Summaries, PDFSummary{Name: pdf.Name, Summary: summary})
+		result.ProcessedCount++
+	}
+	return result, nil
+}
+
+func buildSummaryQueries(documentTitle string) []string {
+	trimmedTitle := strings.TrimSpace(documentTitle)
+	if trimmedTitle == "" {
+		return []string{
+			"wichtige inhalte und kernpunkte",
+			"zentrale begriffe und zusammenhänge",
+			"fazit und hauptaussagen",
+		}
+	}
+
+	return []string{
+		fmt.Sprintf("%s wichtigste inhalte und kernpunkte", trimmedTitle),
+		fmt.Sprintf("%s zentrale begriffe methoden ergebnisse", trimmedTitle),
+		fmt.Sprintf("%s zusammenfassung fazit hauptaussagen", trimmedTitle),
+		fmt.Sprintf("%s definitionen beispiele erklärungen", trimmedTitle),
+	}
+}
+
+func buildRAGContext(chunks []VectorChunk, maxChunks int, maxChunkChars int) string {
+	if maxChunks <= 0 {
+		maxChunks = 6
+	}
+	if maxChunkChars <= 0 {
+		maxChunkChars = 1200
+	}
+
+	var b strings.Builder
+	used := 0
+	for _, chunk := range chunks {
+		if used >= maxChunks {
+			break
+		}
+
+		text := strings.TrimSpace(chunk.ChunkText)
+		if text == "" {
+			continue
+		}
+		if len(text) > maxChunkChars {
+			text = text[:maxChunkChars]
+		}
+
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		if chunk.ChunkIndex >= 0 {
+			b.WriteString(fmt.Sprintf("Auszug %d:\n", chunk.ChunkIndex+1))
+		} else {
+			b.WriteString("Auszug:\n")
+		}
+		b.WriteString(text)
+		used++
+	}
+
+	return strings.TrimSpace(b.String())
 }
 
 func (s *QuizService) DeleteChapter(_ context.Context, chapterID int) error {

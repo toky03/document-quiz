@@ -118,6 +118,37 @@ model: gpt-4-mini
 api_key: sk-...
 ```
 
+### Gespeicherte PDFs abrufen
+```http
+GET /api/pdfs
+```
+
+Response:
+```json
+[
+  {
+    "name": "file.pdf",
+    "size": 12345,
+    "updated_at": "2026-06-11T12:34:56Z"
+  }
+]
+```
+
+### PDFs via LLM zusammenfassen
+```http
+POST /api/pdfs/summarize
+Content-Type: application/json
+
+{
+  "model": "gpt-4o-mini",
+  "api_key": "sk-...",
+  "file_names": ["file.pdf"]
+}
+```
+
+Wenn `file_names` weggelassen wird, werden alle gespeicherten PDFs zusammengefasst.
+Die Zusammenfassung nutzt nur semantisch relevante Chunks aus dem Vector Store als RAG-Kontext.
+
 ## Datenbank
 
 ### Struktur

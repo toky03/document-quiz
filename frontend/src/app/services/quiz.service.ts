@@ -32,6 +32,41 @@ export interface QuizResult {
   }>;
 }
 
+export interface StoredPDF {
+  name: string;
+  size: number;
+  updated_at: string;
+}
+
+export interface PDFSummary {
+  name: string;
+  summary: string;
+}
+
+export interface PDFSummaryResult {
+  requested_count: number;
+  processed_count: number;
+  summaries: PDFSummary[];
+  issues: Array<{
+    file: string;
+    stage: string;
+    message: string;
+  }>;
+}
+
+export interface IngestResult {
+  processed_files: number;
+  successful_files: number;
+  failed_files: number;
+  error_count: number;
+  issues: Array<{
+    file: string;
+    stage: string;
+    message: string;
+  }>;
+  total_chunks: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class QuizService {
 
@@ -53,6 +88,34 @@ export class QuizService {
 
   getChapters(): Observable<Chapter[]> {
     return this.http.get<Chapter[]>(`${this.apiUrl}/chapters`);
+  }
+
+  ingestPdfs(files: File[], apiKey: string): Observable<IngestResult> {
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append('files', file, file.name);
+    }
+    if (apiKey.trim()) {
+      formData.append('api_key', apiKey.trim());
+    }
+    return this.http.post<IngestResult>(`${this.apiUrl}/pdfs/ingest`, formData);
+  }
+
+  getPdfs(): Observable<StoredPDF[]> {
+    return this.http.get<StoredPDF[]>(`${this.apiUrl}/pdfs`);
+  }
+
+  summarizePdfs(model: string, apiKey: string, fileNames: string[]): Observable<PDFSummaryResult> {
+    const body: Record<string, unknown> = {
+      model,
+      file_names: fileNames,
+    };
+
+    if (apiKey.trim()) {
+      body.api_key = apiKey.trim();
+    }
+
+    return this.http.post<PDFSummaryResult>(`${this.apiUrl}/pdfs/summarize`, body);
   }
 
   getQuestions(chapterId: number): Observable<QuizQuestion[]> {

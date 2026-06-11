@@ -21,6 +21,14 @@ func initVectorStoreDB() error {
 	return os.MkdirAll(VectorDBDir, 0o755)
 }
 
+func getChromaURL() string {
+	chromaURL := os.Getenv("CHROMA_URL")
+	if chromaURL == "" {
+		chromaURL = "http://localhost:8000"
+	}
+	return chromaURL
+}
+
 func replaceVectorChunks(sourceName string, chunks []VectorChunk, openAIAPIKey string) error {
 	embedder, err := chromaopenai.NewOpenAIEmbeddingFunction(
 		openAIAPIKey,
@@ -30,13 +38,8 @@ func replaceVectorChunks(sourceName string, chunks []VectorChunk, openAIAPIKey s
 		return err
 	}
 
-	chromaURL := os.Getenv("CHROMA_URL")
-	if chromaURL == "" {
-		chromaURL = "http://localhost:8000"
-	}
-
 	client, err := chroma.NewHTTPClient(
-		chroma.WithBaseURL(chromaURL),
+		chroma.WithBaseURL(getChromaURL()),
 	)
 	if err != nil {
 		return err
